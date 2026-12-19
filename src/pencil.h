@@ -28,6 +28,18 @@ static const wchar_t *spoken(unsigned key, int last) {
   }
   // Separate spoken responses from labels such as Yep! and Nope.
   switch (key) {
+  case 717345118u:
+    return last == '?' ? L"巴格警长？" : L"巴格警长。";
+  case 2445138409u:
+    return last == '?' ? L"斯克拉夫曼先生？" : L"斯克拉夫曼先生……";
+  case 262915622u:
+    return last == '!' ? L"艾萨克？！" : last == '?' ? L"艾萨克？" : L"艾萨克";
+  case 2188796834u:
+    return last == '.' ? L"格洛丽·达夫纳。" : L"格洛丽·达夫纳";
+  case 3060626980u:
+    return last == '?' ? L"劳驾？" : L"打扰一下……";
+  case 2090737636u:
+    return last == '!' ? L"当然啦！" : L"当然。";
   case 193512211u:
     return last == '?' ? L"嗯？" : last == '!' ? L"嗯！" : L"嗯。";
   case 2090551351u:
@@ -127,6 +139,23 @@ static int disallowStart(wchar_t c) {
 static int softBreak(wchar_t c) {
   return c && wcschr(L"，。？！：；、", c) != NULL;
 }
+// A number, decimal fraction or English word should stay readable on one line.
+static int latin(wchar_t c) {
+  return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z');
+}
+static int numeral(wchar_t c) { return c >= L'0' && c <= L'9'; }
+static int wordBoundaryBlocked(const wchar_t *s, int n, int i) {
+  wchar_t a = s[i - 1], b = s[i];
+  if (latin(a) && latin(b))
+    return 1;
+  if (numeral(a) && numeral(b))
+    return 1;
+  if (numeral(a) && b == L'.' && i + 1 < n && numeral(s[i + 1]))
+    return 1;
+  if (numeral(b) && a == L'.' && i >= 2 && numeral(s[i - 2]))
+    return 1;
+  return 0;
+}
 static int wrapText(const wchar_t *z, int n, const int *adv, int width, int pad,
                     LineBox *rows) {
   int at = 0, k = 0, numbered = 0;
@@ -147,11 +176,17 @@ static int wrapText(const wchar_t *z, int n, const int *adv, int width, int pad,
     if (end < n && !isNumber(z[end]) && z[end] != L'\n') {
       if (soft && end - soft < 5 && end - at >= 7)
         end = soft;
-      while (end > at + 1 &&
+      int limit = end;
+      while (end > at &&
              (disallowStart(z[end]) || wcschr(L"（【《“‘", z[end - 1]) ||
-              (z[end - 1] >= L'0' && z[end - 1] <= L'9' && z[end] >= L'0' &&
-               z[end] <= L'9')))
+              wordBoundaryBlocked(z, n, end)))
         end--;
+      if (end == at)
+        end = limit;
+      // Never leave just the marker on a row. Let the caller retry smaller.
+      if (bullet && end == at + 1 && end < n && !isNumber(z[end]) &&
+          z[end] != L'\n')
+        return 0;
     }
     rows[k++] = (LineBox){at, end, indent, adv[end] - adv[at], bullet};
     at = end;
@@ -172,8 +207,10 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   if (!dc)
     return 0;
   int em = n > 120 ? 36 : 48;
-  HFONT font = CreateFontW(-em, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0,
-                           0, ANTIALIASED_QUALITY, 0, L"KaiTi");
+  int handwritten = height == 980 || height == 936;
+  HFONT font = CreateFontW(-em, 0, 0, 0, handwritten ? FW_NORMAL : FW_BOLD, 0,
+                           0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0,
+                           handwritten ? L"KaiTi" : L"Microsoft YaHei");
   if (!font) {
     DeleteDC(dc);
     return 0;
@@ -181,7 +218,7 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   SelectObject(dc, font);
   wchar_t face[64] = {0};
   GetTextFaceW(dc, 64, face);
-  if (lstrcmpiW(face, L"KaiTi") && lstrcmpW(face, L"楷体")) {
+  if (handwritten && lstrcmpiW(face, L"KaiTi") && lstrcmpW(face, L"楷体")) {
     HFONT fallback =
         CreateFontW(-em, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                     ANTIALIASED_QUALITY, 0, L"Microsoft YaHei");

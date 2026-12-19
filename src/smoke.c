@@ -147,14 +147,26 @@ int main() {
   }
   // A bubble reserves the entire vertex buffer. A second group holds
   // lowercase x, y and z, even when they occur in the middle of the text.
-  const char *captions[] = {"Iggy",
-                            "Yep.",
-                            "Nope.",
-                            "Bjorn?",
-                            "Factory",
-                            "Goodbye.",
-                            "HydraulicHeadache",
-                            "WranglingWatchmen"};
+  const char *captions[] = {
+      "Iggy",
+      "Yep.",
+      "Nope.",
+      "Bjorn?",
+      "Factory",
+      "Goodbye.",
+      "HydraulicHeadache",
+      "WranglingWatchmen",
+      "Mr.Scruffman?",
+      "SheriffBahg?",
+      "Isaac?!",
+      "GloriDavner.",
+      "Excuseme?",
+      "Sure!",
+      "Nope!",
+#ifdef QA_DIALOGUE
+#include "dialogues.h"
+#endif
+  };
   unsigned frames = 0, added = 0, cards = 0;
   for (int pass = 0; pass < 2; pass++) {
     int height = pass ? 980 : 936;
@@ -201,7 +213,7 @@ int main() {
       ok(call(p, Unlock));
       ok(call(u, Unlock));
       m._41 = pass ? -.95f : 0;
-      m._22 = pass ? 1.f / 450 : 1.f / 95;
+      m._22 = pass ? 1.f / 450 : 1.f / (95 + 44 * ((n - 1) / 40));
       m._42 = pass ? .9f : .5f;
       ok(DEV(SetTransform, D3DTS_PROJECTION, &m));
       BYTE before[128][512] = {0};

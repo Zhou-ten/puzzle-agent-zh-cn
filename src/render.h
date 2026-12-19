@@ -89,20 +89,9 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
   float line = fabsf(p[1].y - p[0].y), w = right - left, h = top - bottom;
   if (line < 1 || w < 1 || h < 1 || line > 256 || w > 20000 || h > 10000)
     return 0;
-  if (height == 936 || height == 980)
+  if (height == 936 || height == 980 || wcschr(zh, L'\n') ||
+      wcspbrk(zh, L"①②③④⑤⑥"))
     return card(d, l, zh, step, height, left, top, w, h, line, p->z);
-  wchar_t single[1024];
-  if (wcschr(zh, L'\n')) {
-    int k = 0;
-    for (int j = 0; zh[j]; j++) {
-      if (k >= COUNT(single) - 1)
-        return 0;
-      if (zh[j] != L'\n')
-        single[k++] = zh[j];
-    }
-    single[k] = 0;
-    zh = single;
-  }
   int count = wcslen(zh), rows = max(1, (int)roundf(h / line));
   float size = line * .64f;
   if (count > 4 && rows == 1 && w > line * 9)
