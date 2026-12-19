@@ -145,6 +145,108 @@ int main() {
     if (translated ? count < 100 : count != 0)
       return 5;
   }
+  // A bubble reserves the entire vertex buffer. A second group holds
+  // lowercase x, y and z, even when they occur in the middle of the text.
+  const char *captions[] = {"Iggy",
+                            "Yep.",
+                            "Nope.",
+                            "Bjorn?",
+                            "Factory",
+                            "Goodbye.",
+                            "HydraulicHeadache",
+                            "WranglingWatchmen"};
+  unsigned frames = 0, added = 0, cards = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    int height = pass ? 980 : 936;
+    IDirect3DTexture9 *font;
+    ok(DEV(CreateTexture, 512, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+           &font, NULL));
+    ok(call(font, LockRect, 0, &r, NULL, 0));
+    memset(r.pBits, 0, r.Pitch * height);
+    ok(call(font, UnlockRect, 0));
+    ok(DEV(SetTexture, 0, (IDirect3DBaseTexture9 *)font));
+    int limit = pass ? last : sizeof captions / sizeof *captions;
+    for (int k = 0; k < limit; k++) {
+      const char *txt = pass ? tests[k] : captions[k];
+      int n = strlen(txt), cap = n + (pass ? 0 : 4), mainCount = 0;
+      float *pos, *uv;
+      if (cap > 600)
+        return 6;
+      ok(call(p, Lock, 0, 0, (void **)&pos, 0));
+      ok(call(u, Lock, 0, 0, (void **)&uv, 0));
+      memset(pos, 0, cap * 4 * 12);
+      memset(uv, 0, cap * 4 * 8);
+      for (int page = 0; page <= 1; page++) {
+        for (int j = 0; j < n; j++) {
+          if ((!pass && strchr("xyz", txt[j]) != NULL) != page)
+            continue;
+          mainCount += page == 0;
+          int z = 0;
+          while (z < sizeof glyphs / sizeof *glyphs &&
+                 (glyphs[z][0] != height || glyphs[z][3] != txt[j]))
+            z++;
+          if (z >= sizeof glyphs / sizeof *glyphs)
+            return 7;
+          for (int i = 0; i < 4; i++) {
+            *pos++ =
+                ((j % 40) + (i >= 2) - (pass ? 0 : (n < 40 ? n : 40) * .5f)) *
+                25;
+            *pos++ = -62 * (j / 40 + (i == 1 || i == 2));
+            *pos++ = .5f;
+            *uv++ = glyphs[z][1] / 512.f;
+            *uv++ = glyphs[z][2] / (float)height;
+          }
+        }
+      }
+      ok(call(p, Unlock));
+      ok(call(u, Unlock));
+      m._41 = pass ? -.95f : 0;
+      m._22 = pass ? 1.f / 450 : 1.f / 95;
+      m._42 = pass ? .9f : .5f;
+      ok(DEV(SetTransform, D3DTS_PROJECTION, &m));
+      BYTE before[128][512] = {0};
+      unsigned prior = 0;
+      for (int step = pass ? mainCount : 1; step <= mainCount; step++) {
+        ok(DEV(Clear, 0, NULL, D3DCLEAR_TARGET, 0, 1, 0));
+        ok(call(d, BeginScene));
+        ok(DEV(DrawIndexedPrimitive, D3DPT_TRIANGLELIST, 0, 0, cap * 4, 0,
+               step * 2));
+        if (n > mainCount)
+          ok(DEV(DrawIndexedPrimitive, D3DPT_TRIANGLELIST, 0, 0, cap * 4,
+                 mainCount * 6, 2 * (n - mainCount)));
+        ok(call(d, EndScene));
+        ok(DEV(GetRenderTargetData, target, sys));
+        ok(call(sys, LockRect, &r, NULL, D3DLOCK_READONLY));
+        unsigned count = 0, lost = 0;
+        for (int y = 0; y < 128; y++)
+          for (int x = 0; x < 512; x++) {
+            BYTE ink = ((BYTE *)r.pBits)[y * r.Pitch + 4 * x] > 90;
+            lost += before[y][x] && !ink;
+            count += ink;
+            before[y][x] = ink;
+          }
+        ok(call(sys, UnlockRect));
+        if (!count || lost) {
+          printf("FAIL height=%d case=%d step=%d ink=%u lost=%u\n", height, k,
+                 step, count, lost);
+          return 8;
+        }
+        if (pass)
+          cards++;
+        else {
+          if (prior && count > prior)
+            added++;
+          frames++;
+        }
+        prior = count;
+      }
+    }
+    call(font, Release);
+  }
+  if (added < 8)
+    return 9;
+  printf("Stable reveal frames=%u ink increases=%u cards=%u\n", frames, added,
+         cards);
   printf("D3D9 pass\n");
   return 0;
 }

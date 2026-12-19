@@ -56,9 +56,29 @@ static VB *buffer(Dev *d, const void *data, int bytes) {
   v->lpVtbl->Unlock(v);
   return v;
 }
+#include "pencil.h"
+static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H) {
+  Tex *t = NULL;
+  D3DLOCKED_RECT r;
+  if (SUCCEEDED(orig.CreateTexture(d, W, H, 1, 0, D3DFMT_A8R8G8B8,
+                                   D3DPOOL_MANAGED, &t, NULL))) {
+    if (SUCCEEDED(t->lpVtbl->LockRect(t, 0, &r, NULL, 0))) {
+      for (int y = 0; y < H; y++) {
+        DWORD *dst = (DWORD *)((char *)r.pBits + y * r.Pitch);
+        for (int x = 0; x < W; x++)
+          dst[x] = 0xffffff | (bits[y * W + x] << 24);
+      }
+      t->lpVtbl->UnlockRect(t, 0);
+      l->tex = t;
+    } else
+      t->lpVtbl->Release(t);
+  }
+  return l->tex != NULL;
+}
 // Render a white alpha mask, retaining the game shader for fades, shadows and
 // color.
-static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n) {
+static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
+                  int height, int step) {
   float left = p->x, right = left, top = p->y, bottom = top;
   for (int j = 1; j < 4 * n; j++) {
     left = fminf(left, p[j].x);
@@ -69,6 +89,20 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n) {
   float line = fabsf(p[1].y - p[0].y), w = right - left, h = top - bottom;
   if (line < 1 || w < 1 || h < 1 || line > 256 || w > 20000 || h > 10000)
     return 0;
+  if (height == 936 || height == 980)
+    return card(d, l, zh, step, height, left, top, w, h, line, p->z);
+  wchar_t single[1024];
+  if (wcschr(zh, L'\n')) {
+    int k = 0;
+    for (int j = 0; zh[j]; j++) {
+      if (k >= COUNT(single) - 1)
+        return 0;
+      if (zh[j] != L'\n')
+        single[k++] = zh[j];
+    }
+    single[k] = 0;
+    zh = single;
+  }
   int count = wcslen(zh), rows = max(1, (int)roundf(h / line));
   float size = line * .64f;
   if (count > 4 && rows == 1 && w > line * 9)
@@ -121,21 +155,7 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n) {
     offset += take;
   }
   GdiFlush();
-  Tex *t = NULL;
-  D3DLOCKED_RECT r;
-  if (SUCCEEDED(orig.CreateTexture(d, W, H, 1, 0, D3DFMT_A8R8G8B8,
-                                   D3DPOOL_MANAGED, &t, NULL))) {
-    if (SUCCEEDED(t->lpVtbl->LockRect(t, 0, &r, NULL, 0))) {
-      for (int y = 0; y < H; y++) {
-        DWORD *dst = (DWORD *)((char *)r.pBits + y * r.Pitch);
-        for (int x = 0; x < W; x++)
-          dst[x] = 0xffffff | (bits[y * W + x] << 24);
-      }
-      t->lpVtbl->UnlockRect(t, 0);
-      l->tex = t;
-    } else
-      t->lpVtbl->Release(t);
-  }
+  inkMask(d, l, bits, W, H);
   DeleteDC(dc);
   DeleteObject(bm);
   DeleteObject(font);
@@ -161,7 +181,7 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n) {
   return 1;
 }
 // Position and UV streams contain one four-vertex quad per English glyph.
-static int translate(Dev *d, int height, int n, UINT start) {
+static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
   VB *v = 0, *u = 0;
   UINT o, s, q, t;
   int done = 0;
@@ -170,35 +190,41 @@ static int translate(Dev *d, int height, int n, UINT start) {
   if (s != 12 || FAILED(orig.GetStreamSource(d, 1, &u, &q, &t)) || !u || t != 8)
     goto exit;
   UV *uv;
-  unsigned key = 5381;
-  int letters = 0;
-  if (FAILED(u->lpVtbl->Lock(u, q, n * 4 * t, (void **)&uv, D3DLOCK_READONLY)))
-    goto exit;
-  for (int i = 0; i < n; i++) {
-    int x = (int)(uv[i * 4].u * 512 + .5f),
-        y = (int)(uv[i * 4].v * height + .5f);
-    int c =
-        (unsigned)x < 512 && (unsigned)y < 1024 ? byUV[known[height]][y][x] : 0;
-
-    if (c >= 'A' && c <= 'Z')
-      c += 32;
-    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-      key = key * 33 + c;
-      letters++;
-    }
-  }
-  u->lpVtbl->Unlock(u);
-  const wchar_t *zh = find(key);
-  // Rockwell puzzle button and spoken "What?" share a normalized key.
-  if (height == 1008 && key == 2090866681u)
-    zh = L"查看题目";
-
-  if (!zh || !letters)
-    goto exit;
   Pos *pos;
-  if (FAILED(v->lpVtbl->Lock(v, o, n * 4 * s, (void **)&pos, D3DLOCK_READONLY)))
+  int cap = n;
+  if (height == 936 && nv % 4 == 0 && nv / 4 >= n && nv / 4 <= 2048)
+    cap = nv / 4;
+  if (FAILED(
+          u->lpVtbl->Lock(u, q, cap * 4 * t, (void **)&uv, D3DLOCK_READONLY)))
     goto exit;
-  unsigned id = key * 31 + height;
+  if (FAILED(v->lpVtbl->Lock(v, o, cap * 4 * s, (void **)&pos,
+                             D3DLOCK_READONLY))) {
+    u->lpVtbl->Unlock(u);
+    goto exit;
+  }
+  Caption a = identify(height, pos, uv, cap, n, start / 6);
+  u->lpVtbl->Unlock(u);
+  const wchar_t *zh = a.zh;
+  if (!zh || !a.total) {
+    v->lpVtbl->Unlock(v);
+    goto exit;
+  }
+  if (height == 936 && start > 0) {
+    // A translated first page already carries the entire caption.
+    v->lpVtbl->Unlock(v);
+    done = 1;
+    goto exit;
+  }
+  n = a.total;
+  int len = (int)wcslen(zh);
+  int step = (a.visible * len + n - 1) / n;
+  if (height == 936 && a.visible >= n - 1)
+    step = len;
+  if (step < 1)
+    step = 1;
+  unsigned id = ((a.key * 31 + height) * 31 + step) * 31 + a.last;
+  for (int j = 0; j < len; j++)
+    id = id * 33 + zh[j];
   for (int j = 0; j < 4 * n; j++) {
     id = id * 33 + (int)(pos[j].x * 8);
     id = id * 33 + (int)(pos[j].y * 8);
@@ -214,7 +240,7 @@ static int translate(Dev *d, int height, int n, UINT start) {
   }
   if (!l->tex || l->hash != id) {
     clear(l);
-    if (raster(d, l, zh, pos, n))
+    if (raster(d, l, zh, pos, n, height, step))
       l->hash = id;
   }
   v->lpVtbl->Unlock(v);
@@ -252,7 +278,7 @@ static HRESULT WINAPI draw(Dev *d, D3DPRIMITIVETYPE t, INT base, UINT m,
       }
       tx->lpVtbl->Release(tx);
       if (a.Width == 512 && a.Height < COUNT(known) && known[a.Height] &&
-          translate(d, a.Height, n / 2, i))
+          translate(d, a.Height, n / 2, i, nv))
         return D3D_OK;
     }
   }
