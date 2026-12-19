@@ -96,8 +96,19 @@ int main() {
       "GricklebackBaffler", "HydraulicHeadache", "unusedABC"};
 #endif
   int last = sizeof tests / sizeof *tests - 1;
-  for (int k = 0; k <= last; k++) {
-    const char *txt = tests[k];
+  // Use the harness's own invisible window. A complete tap between frames
+  // must switch once. Repeats while held must not flip the language again.
+  for (int k = 0; k <= last + 5; k++) {
+    int phase = k - last;
+    if (phase == 1 || phase == 2 || phase == 4 || phase == 5)
+      SendMessageW(win, WM_KEYDOWN, VK_F8, 1);
+    if (phase == 3)
+      SendMessageW(win, WM_KEYDOWN, VK_F8, 1 | (1L << 30));
+    if (phase == 1 || phase == 3 || phase == 5)
+      SendMessageW(win, WM_KEYUP, VK_F8, 1 | (3UL << 30));
+    if (phase == 4)
+      SendMessageW(win, WM_KILLFOCUS, 0, 0);
+    const char *txt = tests[phase > 0 ? 0 : k];
     int n = strlen(txt);
     float *pos, *uv;
     ok(call(p, Lock, 0, 0, (void **)&pos, 0));
@@ -130,7 +141,8 @@ int main() {
           count++;
     ok(call(sys, UnlockRect));
     printf("sample %d pixels=%u\n", k, count);
-    if ((k < last && count < 100) || (k == last && count))
+    int translated = phase < 0 || phase == 2 || phase == 3 || phase == 5;
+    if (translated ? count < 100 : count != 0)
       return 5;
   }
   printf("D3D9 pass\n");
