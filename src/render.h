@@ -1,5 +1,6 @@
 #include "dict.h"
 #include "glyphs.h"
+#include <commctrl.h>
 #include <math.h>
 #define COUNT(x) (sizeof(x) / sizeof(*x))
 typedef IDirect3DVertexBuffer9 VB;
@@ -142,6 +143,10 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n) {
     return 0;
   float X = (left + right) * .5f, Y = (top + bottom) * .5f + line * .065f,
         A = .5f * W * size / fs, B = .5f * H * size / fs, Z = p->z;
+  if (line == 89 && left == 0 && rows == 1) {
+    X = left + A;
+    Y += .08f * line;
+  }
   Pos rect[] = {{X - A, Y + B, Z},
                 {X - A, Y - B, Z},
                 {X + A, Y - B, Z},
@@ -184,6 +189,9 @@ static int translate(Dev *d, int height, int n, UINT start) {
   }
   u->lpVtbl->Unlock(u);
   const wchar_t *zh = find(key);
+  // Rockwell puzzle button and spoken "What?" share a normalized key.
+  if (height == 1008 && key == 2090866681u)
+    zh = L"查看题目";
 
   if (!zh || !letters)
     goto exit;
@@ -255,8 +263,26 @@ static void toggle(int down) {
     enabled = !enabled;
   held = down;
 }
+// A short tap can start and finish between two frames. Use the game's
+// own key messages, ignoring repeats and clearing state on focus loss.
+static BOOL listening;
+static LRESULT CALLBACK languageKey(HWND w, UINT message, WPARAM vk,
+                                    LPARAM info, UINT_PTR id, DWORD_PTR data) {
+  if (message == WM_KEYDOWN && vk == VK_F8 && !(info & (1L << 30)))
+    toggle(1);
+  if ((message == WM_KEYUP && vk == VK_F8) || message == WM_KILLFOCUS)
+    toggle(0);
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(w, languageKey, id);
+    listening = FALSE;
+    window = NULL;
+  }
+  return DefSubclassProc(w, message, vk, info);
+}
 static HRESULT WINAPI end(Dev *d) {
-  toggle(GetForegroundWindow() == window && (GetAsyncKeyState(VK_F8) & 0x8000));
+  if (!listening && window)
+    toggle(GetForegroundWindow() == window &&
+           (GetAsyncKeyState(VK_F8) & 0x8000));
   return orig.EndScene(d);
 }
 static void install(void) {
@@ -267,6 +293,8 @@ static void install(void) {
       known[g[0]] = ++slot;
     byUV[known[g[0]]][g[2]][g[1]] = g[3];
   }
+  if (window)
+    listening = SetWindowSubclass(window, languageKey, 1, 0);
   hooks.DrawIndexedPrimitive = draw;
   hooks.EndScene = end;
 }
