@@ -207,8 +207,68 @@ static int wrapText(const wchar_t *z, int n, const int *adv, int width, int pad,
   return k;
 }
 static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H);
+// Topic IDs from the dialogue choices. The evaluation sheet and the
+// notebook share a font and an origin, so geometry alone cannot tell them
+// apart.
+static int notebookTopic(unsigned key) {
+  switch (key) {
+  case 2596910u:    // 小矮人
+  case 2971721u:    // 调查
+  case 124507022u:  // 再见。
+  case 193493134u:  // 口香糖
+  case 253185446u:  // 不在场证明
+  case 254273433u:  // 鸟
+  case 254306560u:  // 比约恩？
+  case 260308034u:  // 格洛丽
+  case 261606785u:  // 旅馆
+  case 266333104u:  // 会所
+  case 274826710u:  // 炉子
+  case 274832717u:  // 事情
+  case 339802425u:  // 问路
+  case 360305646u:  // 冻僵的人
+  case 367795850u:  // 一摞椅子
+  case 456473009u:  // 安全
+  case 496784448u:  // 交通
+  case 791668785u:  // 生意
+  case 938391767u:  // 工厂工人
+  case 1227883495u: // 仪式
+  case 1235119903u: // 警力
+  case 1260499588u: // 事发时间
+  case 1309723823u: // 冰钓小屋
+  case 1421912024u: // 热焗菜
+  case 1446085387u: // 房钥匙
+  case 1499935414u: // 隐秘之民
+  case 1572906856u: // 你是谁？
+  case 1691159187u: // 事发经过
+  case 1819945922u: // 斯科金斯镇
+  case 1834598976u: // 阴谋
+  case 2039986471u: // 困惑的客人
+  case 2090126358u: // 虫子
+  case 2090263821u: // 餐点
+  case 2090724214u: // 招牌
+  case 2090874856u: // 工作
+  case 2154528551u: // 萨西米树林
+  case 2158169685u: // 给我一点时间。
+  case 2239939753u: // 更多虫子
+  case 2272020608u: // 龙虾
+  case 2279009111u: // 我在哪儿？
+  case 2352112363u: // 听说什么了吗？
+  case 2451923916u: // 警长
+  case 2566468733u: // 工厂
+  case 2631430817u: // 可疑人物
+  case 2666217476u: // 维修工
+  case 2769751219u: // 森林精灵
+  case 3131611245u: // 工头
+  case 3702449155u: // 鸟的照片
+  case 3886105239u: // 斯科金斯橡皮擦
+    return 1;
+  default:
+    return 0;
+  }
+}
 static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
-                float left, float top, float w, float h, float line, float z) {
+                float left, float top, float w, float h, float line, float z,
+                int notebook) {
   int n = (int)wcslen(zh);
   if (n < 1 || n > 1023)
     return 0;
@@ -251,8 +311,12 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   for (int i = 0; i < n; i++)
     rules += isNumber(zh[i]);
   int paper = height == 980 && fabsf(left) < 1 && (h > line * 1.5f || rules);
-  int alignLeft = paper || rules > 1;
+  int alignLeft = paper || rules > 1 || notebook;
   float width = fmaxf(w, line * (n <= 3 ? 1.62f : 2.38f));
+  // The longest translated choice spans seven full-width characters.
+  // Size every row against the same column, never the English word width.
+  if (notebook)
+    width = 4.5f * line;
   float size = line * (height == 936 || (paper && !rules) ? .60f : .62f);
   float allowed = h * (paper ? 1.0f : 1.05f);
   LineBox rows[96];
@@ -337,6 +401,10 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   float dx = scale * W * .5f, dy = scale * H * .5f;
   float cx = alignLeft ? left + dx - 6 * scale : left + w * .5f;
   float cy = paper ? top - dy + (rules ? 6 : 9) * scale : top - h * .5f;
+  // Place square Chinese characters above the notebook ruling, leaving
+  // the space used by English descenders below the line.
+  if (notebook)
+    cy += .12f * line;
   Pos rect[] = {{cx - dx, cy + dy, z},
                 {cx - dx, cy - dy, z},
                 {cx + dx, cy - dy, z},

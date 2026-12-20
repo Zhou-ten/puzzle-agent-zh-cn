@@ -176,9 +176,25 @@ int main() {
       "Snowmobile Snafu",     "Find the Fuse"
 #endif
   };
+  // The first three English bounds come from one notebook page. Short and
+  // long translations must share the same origin, independent of those bounds.
+  const struct {
+    const char *text;
+    float width;
+  } topics[] = {
+#ifdef QA_TOPICS
+#include "topic_cases.h"
+#else
+      {"Safety", 127.3f},           {"Sign", 83.4f},
+      {"Goodbye", 149.7f},          {"Alibi", 88.3f},
+      {"Law Enforcement", 320.2f},  {"Heard anything?", 305.4f},
+      {"Scoggins erasers", 306.4f}, {"Birds", 98.4f},
+#endif
+  };
   unsigned frames = 0, added = 0, cards = 0, titleFrames = 0, growth = 0;
-  for (int pass = 0; pass < 3; pass++) {
-    int archive = pass == 2;
+  int minX = 512, maxX = 0, misaligned = 0;
+  for (int pass = 0; pass < 4; pass++) {
+    int archive = pass == 2, notebook = pass == 3;
     int height = pass ? 980 : 936;
     IDirect3DTexture9 *font;
     ok(DEV(CreateTexture, 512, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
@@ -187,22 +203,26 @@ int main() {
     memset(r.pBits, 0, r.Pitch * height);
     ok(call(font, UnlockRect, 0));
     ok(DEV(SetTexture, 0, (IDirect3DBaseTexture9 *)font));
-    int limit = archive ? sizeof titles / sizeof *titles
-                : pass  ? last
-                        : sizeof captions / sizeof *captions;
+    int limit = notebook  ? sizeof topics / sizeof *topics
+                : archive ? sizeof titles / sizeof *titles
+                : pass    ? last
+                          : sizeof captions / sizeof *captions;
     for (int k = 0; k < limit; k++) {
-      const char *txt = archive ? titles[k] : pass ? tests[k] : captions[k];
+      const char *txt = notebook  ? topics[k].text
+                        : archive ? titles[k]
+                        : pass    ? tests[k]
+                                  : captions[k];
       int n = strlen(txt), cap = n + (pass ? 0 : 4), mainCount = 0;
       // The report reserves space for blanks, but draws only non-space quads.
       char compact[64];
-      if (archive) {
-        cap = strlen(titles[k]);
+      if (archive || notebook) {
+        cap = strlen(txt);
         if (cap >= sizeof compact)
           return 6;
         n = 0;
         for (int j = 0; j < cap; j++)
-          if (titles[k][j] != ' ')
-            compact[n++] = titles[k][j];
+          if (txt[j] != ' ')
+            compact[n++] = txt[j];
         compact[n] = 0;
         txt = compact;
       }
@@ -227,8 +247,9 @@ int main() {
           for (int i = 0; i < 4; i++) {
             *pos++ =
                 ((j % 40) + (i >= 2) - (pass ? 0 : (n < 40 ? n : 40) * .5f)) *
-                25;
-            *pos++ = (archive ? -69 : -62) * (j / 40 + (i == 1 || i == 2));
+                (notebook ? topics[k].width / n : 25);
+            *pos++ = (archive || notebook ? -69 : -62) *
+                     (j / 40 + (i == 1 || i == 2));
             *pos++ = .5f;
             *uv++ = glyphs[z][1] / 512.f;
             *uv++ = glyphs[z][2] / (float)height;
@@ -242,11 +263,18 @@ int main() {
               : pass  ? 1.f / 450
                       : 1.f / (95 + 44 * ((n - 1) / 40));
       m._42 = archive ? .5f : pass ? .9f : .5f;
+      if (notebook) {
+        // One world unit per pixel. The ruled column starts at screen x=64.
+        m._11 = 1.f / 256;
+        m._22 = 1.f / 64;
+        m._41 = -.75f;
+        m._42 = .5f;
+      }
       ok(DEV(SetTransform, D3DTS_PROJECTION, &m));
       BYTE before[128][512] = {0};
       unsigned prior = 0, increases = 0;
-      for (int step = pass == 1 ? mainCount : 1; step <= mainCount + archive;
-           step++) {
+      for (int step = (pass == 1 || notebook) ? mainCount : 1;
+           step <= mainCount + archive; step++) {
         // Switch the translation off and back on at the same mid-animation
         // frame. Repeat the final frame with the unused slots removed.
         int mid = archive && step == mainCount / 2;
@@ -267,11 +295,18 @@ int main() {
           ok(DEV(GetRenderTargetData, target, sys));
           ok(call(sys, LockRect, &r, NULL, D3DLOCK_READONLY));
           unsigned count = 0, lost = 0;
+          int first = 512, lastX = -1, firstY = 128, lastY = -1;
           for (int y = 0; y < 128; y++)
             for (int x = 0; x < 512; x++) {
               BYTE ink = ((BYTE *)r.pBits)[y * r.Pitch + 4 * x] > 90;
               lost += before[y][x] && !ink;
               count += ink;
+              if (notebook && ink) {
+                first = min(first, x);
+                lastX = max(lastX, x);
+                firstY = min(firstY, y);
+                lastY = max(lastY, y);
+              }
               if (repeat != 1)
                 before[y][x] = ink;
             }
@@ -286,7 +321,17 @@ int main() {
                    step, count, lost);
             return 8;
           }
-          if (archive) {
+          if (notebook) {
+            minX = min(minX, first);
+            maxX = max(maxX, first);
+            // Allow a small font side bearing and keep clear of the page edge.
+            if (first < 63 || first > 74 || lastX > 370 || firstY < 33 ||
+                lastY > 81) {
+              printf("Notebook case=%d ink bounds x=%d..%d y=%d..%d\n", k,
+                     first, lastX, firstY, lastY);
+              misaligned++;
+            }
+          } else if (archive) {
             if (!repeat && !full)
               titleFrames++;
             if (prior && count > prior)
@@ -309,6 +354,10 @@ int main() {
     }
     call(font, Release);
   }
+  printf("Notebook choices=%u first ink x=%d..%d misaligned=%d\n",
+         (unsigned)(sizeof topics / sizeof *topics), minX, maxX, misaligned);
+  if (misaligned)
+    return 13;
   if (added < 8)
     return 9;
   printf("Stable reveal frames=%u ink increases=%u cards=%u\n", frames, added,

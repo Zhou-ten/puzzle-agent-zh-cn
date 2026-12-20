@@ -78,7 +78,7 @@ static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H) {
 // Render a white alpha mask, retaining the game shader for fades, shadows and
 // color.
 static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
-                  int height, int step) {
+                  int height, int step, unsigned key) {
   float left = p->x, right = left, top = p->y, bottom = top;
   for (int j = 1; j < 4 * n; j++) {
     left = fminf(left, p[j].x);
@@ -90,8 +90,11 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
   if (line < 1 || w < 1 || h < 1 || line > 256 || w > 20000 || h > 10000)
     return 0;
   if (height == 936 || height == 980 || wcschr(zh, L'\n') ||
-      wcspbrk(zh, L"①②③④⑤⑥"))
-    return card(d, l, zh, step, height, left, top, w, h, line, p->z);
+      wcspbrk(zh, L"①②③④⑤⑥")) {
+    int notebook = height == 980 && fabsf(left) < 1 && fabsf(top) < 1 &&
+                   h < line * 1.5f && notebookTopic(key);
+    return card(d, l, zh, step, height, left, top, w, h, line, p->z, notebook);
+  }
   int count = wcslen(zh), rows = max(1, (int)roundf(h / line));
   float size = line * .64f;
   if (count > 4 && rows == 1 && w > line * 9)
@@ -234,7 +237,7 @@ static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
   }
   if (!l->tex || l->hash != id) {
     clear(l);
-    if (raster(d, l, zh, pos, n, height, step))
+    if (raster(d, l, zh, pos, n, height, step, a.key))
       l->hash = id;
   }
   v->lpVtbl->Unlock(v);
