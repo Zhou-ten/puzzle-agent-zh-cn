@@ -181,7 +181,8 @@ static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
   UV *uv;
   Pos *pos;
   int cap = n;
-  if (height == 936 && nv % 4 == 0 && nv / 4 >= n && nv / 4 <= 2048)
+  if ((height == 936 || (height == 980 && !start)) && nv % 4 == 0 &&
+      nv / 4 >= n && nv / 4 <= 2048)
     cap = nv / 4;
   if (FAILED(
           u->lpVtbl->Lock(u, q, cap * 4 * t, (void **)&uv, D3DLOCK_READONLY)))
@@ -207,6 +208,10 @@ static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
   n = a.total;
   int len = (int)wcslen(zh);
   int step = (a.visible * len + n - 1) / n;
+  // On the evaluation sheet, write the first and last characters in sync
+  // with their English counterparts. Keep the bubble timing independent.
+  if (height == 980 && a.visible < n)
+    step = 1 + (a.visible - 1) * (len - 1) / (n - 1);
   if (height == 936 && a.visible >= n - 1)
     step = len;
   if (step < 1)

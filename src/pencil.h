@@ -116,9 +116,20 @@ static Caption identify(int height, Pos *p, UV *uv, int count, int drawn,
     if (a.total > 0 && a.key != 5381u)
       a.zh = spoken(a.key, a.last);
   } else {
-    for (int i = 0; i < drawn; i++)
-      a.key = hashGlyph(a.key, glyphAt(uv[4 * i], height));
     a.total = a.visible = drawn;
+    // The evaluation sheet submits a prefix of a complete, single-page line.
+    // Skip unused slots reserved for spaces. Looking up just the drawn letters
+    // can match an unrelated label, e.g. "More" in "More Bugs in Boxes".
+    if (height == 980 && !start) {
+      while (a.total < count) {
+        Pos *q = p + 4 * a.total;
+        if (!(fabsf(q[0].y - q[1].y) > .5f))
+          break;
+        a.total++;
+      }
+    }
+    for (int i = 0; i < a.total; i++)
+      a.key = hashGlyph(a.key, glyphAt(uv[4 * i], height));
     if (a.key != 5381u)
       a.zh = find(a.key);
     if (height == 1008 && a.key == 2090866681u)

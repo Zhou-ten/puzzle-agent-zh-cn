@@ -41,6 +41,35 @@ int main(void) {
   CHECK(occurrences(find(236315222u), L'④') == 1);
   CHECK(occurrences(find(991281158u), L'含') == 2);
   CHECK(occurrences(find(2866657072u), L'含') == 2);
+  // One word, a longer known title and an unknown title share this prefix.
+  // The number of live quads must decide which one is used, even if unused
+  // texture coordinates are present after the last letter.
+  install();
+  const char title[] = "MoreBugsinBoxesQ";
+  Pos pos[4 * sizeof title] = {0};
+  UV uv[4 * sizeof title] = {0};
+  int total = (int)sizeof title - 2;
+  for (int i = 0; i <= total; i++) {
+    for (int j = 0; j < COUNT(glyphs); j++) {
+      const unsigned short *g = glyphs[j];
+      if (g[0] == 980 && g[3] == title[i])
+        uv[4 * i] = (UV){g[1] / 512.f, g[2] / 980.f};
+    }
+    CHECK(glyphAt(uv[4 * i], 980) == title[i]);
+    if (i < total)
+      pos[4 * i + 1].y = -69;
+  }
+  id = 4162484289u;
+  for (int drawn = 1; drawn <= total; drawn++) {
+    Caption a = identify(980, pos, uv, total + 2, drawn, 0);
+    CHECK(a.key == id && a.total == total && a.visible == drawn);
+    CHECK(a.zh && !wcscmp(a.zh, L"再框虫子"));
+  }
+  pos[4 * total + 1].y = -69;
+  CHECK(!identify(980, pos, uv, total + 2, 4, 0).zh);
+  pos[4 * 4 + 1].y = 0;
+  Caption label = identify(980, pos, uv, total + 2, 4, 0);
+  CHECK(label.total == 4 && label.zh && !wcscmp(label.zh, L"更多"));
   HDC dc = CreateCompatibleDC(NULL);
   CHECK(dc);
   const wchar_t *faces[] = {L"KaiTi", L"Microsoft YaHei"};

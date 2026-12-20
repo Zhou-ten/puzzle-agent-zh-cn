@@ -167,8 +167,18 @@ int main() {
 #include "dialogues.h"
 #endif
   };
-  unsigned frames = 0, added = 0, cards = 0;
-  for (int pass = 0; pass < 2; pass++) {
+  const char *titles[] = {
+#ifdef QA_TITLES
+#include "archive_cases.h"
+#else
+      "Directions & Detours", "Room Key Confusion", "Arm Wrestling Redux",
+      "Bugs in Boxes",        "Stovepipe Stumper",  "More Bugs in Boxes",
+      "Snowmobile Snafu",     "Find the Fuse"
+#endif
+  };
+  unsigned frames = 0, added = 0, cards = 0, titleFrames = 0, growth = 0;
+  for (int pass = 0; pass < 3; pass++) {
+    int archive = pass == 2;
     int height = pass ? 980 : 936;
     IDirect3DTexture9 *font;
     ok(DEV(CreateTexture, 512, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
@@ -177,10 +187,25 @@ int main() {
     memset(r.pBits, 0, r.Pitch * height);
     ok(call(font, UnlockRect, 0));
     ok(DEV(SetTexture, 0, (IDirect3DBaseTexture9 *)font));
-    int limit = pass ? last : sizeof captions / sizeof *captions;
+    int limit = archive ? sizeof titles / sizeof *titles
+                : pass  ? last
+                        : sizeof captions / sizeof *captions;
     for (int k = 0; k < limit; k++) {
-      const char *txt = pass ? tests[k] : captions[k];
+      const char *txt = archive ? titles[k] : pass ? tests[k] : captions[k];
       int n = strlen(txt), cap = n + (pass ? 0 : 4), mainCount = 0;
+      // The report reserves space for blanks, but draws only non-space quads.
+      char compact[64];
+      if (archive) {
+        cap = strlen(titles[k]);
+        if (cap >= sizeof compact)
+          return 6;
+        n = 0;
+        for (int j = 0; j < cap; j++)
+          if (titles[k][j] != ' ')
+            compact[n++] = titles[k][j];
+        compact[n] = 0;
+        txt = compact;
+      }
       float *pos, *uv;
       if (cap > 600)
         return 6;
@@ -203,7 +228,7 @@ int main() {
             *pos++ =
                 ((j % 40) + (i >= 2) - (pass ? 0 : (n < 40 ? n : 40) * .5f)) *
                 25;
-            *pos++ = -62 * (j / 40 + (i == 1 || i == 2));
+            *pos++ = (archive ? -69 : -62) * (j / 40 + (i == 1 || i == 2));
             *pos++ = .5f;
             *uv++ = glyphs[z][1] / 512.f;
             *uv++ = glyphs[z][2] / (float)height;
@@ -213,45 +238,74 @@ int main() {
       ok(call(p, Unlock));
       ok(call(u, Unlock));
       m._41 = pass ? -.95f : 0;
-      m._22 = pass ? 1.f / 450 : 1.f / (95 + 44 * ((n - 1) / 40));
-      m._42 = pass ? .9f : .5f;
+      m._22 = archive ? 1.f / 90
+              : pass  ? 1.f / 450
+                      : 1.f / (95 + 44 * ((n - 1) / 40));
+      m._42 = archive ? .5f : pass ? .9f : .5f;
       ok(DEV(SetTransform, D3DTS_PROJECTION, &m));
       BYTE before[128][512] = {0};
-      unsigned prior = 0;
-      for (int step = pass ? mainCount : 1; step <= mainCount; step++) {
-        ok(DEV(Clear, 0, NULL, D3DCLEAR_TARGET, 0, 1, 0));
-        ok(call(d, BeginScene));
-        ok(DEV(DrawIndexedPrimitive, D3DPT_TRIANGLELIST, 0, 0, cap * 4, 0,
-               step * 2));
-        if (n > mainCount)
-          ok(DEV(DrawIndexedPrimitive, D3DPT_TRIANGLELIST, 0, 0, cap * 4,
-                 mainCount * 6, 2 * (n - mainCount)));
-        ok(call(d, EndScene));
-        ok(DEV(GetRenderTargetData, target, sys));
-        ok(call(sys, LockRect, &r, NULL, D3DLOCK_READONLY));
-        unsigned count = 0, lost = 0;
-        for (int y = 0; y < 128; y++)
-          for (int x = 0; x < 512; x++) {
-            BYTE ink = ((BYTE *)r.pBits)[y * r.Pitch + 4 * x] > 90;
-            lost += before[y][x] && !ink;
-            count += ink;
-            before[y][x] = ink;
+      unsigned prior = 0, increases = 0;
+      for (int step = pass == 1 ? mainCount : 1; step <= mainCount + archive;
+           step++) {
+        // Switch the translation off and back on at the same mid-animation
+        // frame. Repeat the final frame with the unused slots removed.
+        int mid = archive && step == mainCount / 2;
+        for (int repeat = 0; repeat < (mid ? 3 : 1); repeat++) {
+          if (repeat) {
+            SendMessageW(win, WM_KEYDOWN, VK_F8, 1);
+            SendMessageW(win, WM_KEYUP, VK_F8, 1 | (3UL << 30));
           }
-        ok(call(sys, UnlockRect));
-        if (!count || lost) {
-          printf("FAIL height=%d case=%d step=%d ink=%u lost=%u\n", height, k,
-                 step, count, lost);
-          return 8;
+          int full = step > mainCount;
+          ok(DEV(Clear, 0, NULL, D3DCLEAR_TARGET, 0, 1, 0));
+          ok(call(d, BeginScene));
+          ok(DEV(DrawIndexedPrimitive, D3DPT_TRIANGLELIST, 0, 0,
+                 (full ? n : cap) * 4, 0, (full ? n : step) * 2));
+          if (n > mainCount)
+            ok(DEV(DrawIndexedPrimitive, D3DPT_TRIANGLELIST, 0, 0, cap * 4,
+                   mainCount * 6, 2 * (n - mainCount)));
+          ok(call(d, EndScene));
+          ok(DEV(GetRenderTargetData, target, sys));
+          ok(call(sys, LockRect, &r, NULL, D3DLOCK_READONLY));
+          unsigned count = 0, lost = 0;
+          for (int y = 0; y < 128; y++)
+            for (int x = 0; x < 512; x++) {
+              BYTE ink = ((BYTE *)r.pBits)[y * r.Pitch + 4 * x] > 90;
+              lost += before[y][x] && !ink;
+              count += ink;
+              if (repeat != 1)
+                before[y][x] = ink;
+            }
+          ok(call(sys, UnlockRect));
+          if (repeat == 1) {
+            if (count)
+              return 10;
+            continue;
+          }
+          if (!count || lost || ((repeat == 2 || full) && count != prior)) {
+            printf("FAIL height=%d case=%d step=%d ink=%u lost=%u\n", height, k,
+                   step, count, lost);
+            return 8;
+          }
+          if (archive) {
+            if (!repeat && !full)
+              titleFrames++;
+            if (prior && count > prior)
+              increases++;
+            if (step == mainCount && count == prior)
+              return 11;
+          } else if (pass)
+            cards++;
+          else {
+            if (prior && count > prior)
+              added++;
+            frames++;
+          }
+          prior = count;
         }
-        if (pass)
-          cards++;
-        else {
-          if (prior && count > prior)
-            added++;
-          frames++;
-        }
-        prior = count;
       }
+      if (archive && !increases)
+        return 12;
+      growth += increases;
     }
     call(font, Release);
   }
@@ -259,6 +313,9 @@ int main() {
     return 9;
   printf("Stable reveal frames=%u ink increases=%u cards=%u\n", frames, added,
          cards);
+  printf("Archive titles=%u frames=%u ink increases=%u, F8 and final layout "
+         "passed\n",
+         (unsigned)(sizeof titles / sizeof *titles), titleFrames, growth);
   printf("D3D9 pass\n");
   return 0;
 }
