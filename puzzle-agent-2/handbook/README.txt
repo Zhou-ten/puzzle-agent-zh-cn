@@ -1,4 +1,4 @@
-Puzzle Agent 2  简体中文补丁  v0.1.0-rc1
+Puzzle Agent 2  简体中文补丁  v0.1.0-rc2
 适用于 Windows Steam 版第二作（Build 25500）。本补丁为非官方测试版，DLL 未签名。
 
 安装

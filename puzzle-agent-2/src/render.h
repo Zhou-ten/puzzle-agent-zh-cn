@@ -108,7 +108,15 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
   int fs = min(64, min(2032 / (cols + 1), 1776 / rows));
   if (fs < 12)
     return 0;
+  // Heavyweight menu labels share a line with a hand-drawn underline.
+  // Keep their layout independent of puzzle buttons and the Score Board.
+  int menu = height == 1005 && rows == 1;
+  int tracking = menu ? fs / 16 : 0;
+  for (int i = 0; tracking && i < count; i++)
+    if (zh[i] < 0x4e00 || zh[i] > 0x9fff)
+      tracking = 0;
   int W = fs * (cols + (rows > 1)) + 8, H = (int)(fs * 1.14 * rows) + 8;
+  W += tracking * (cols - 1);
   HDC dc = CreateCompatibleDC(NULL);
   if (!dc)
     return 0;
@@ -142,8 +150,17 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
       take++;
     RECT box = {1, 4 + (int)(k * fs * 1.14), W - 1,
                 4 + (int)((k + 1) * fs * 1.14)};
-    DrawTextW(dc, zh + offset, take, &box,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+    UINT flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP;
+    if (tracking) {
+      // Give adjacent bold strokes a little air at small resolutions.
+      for (int i = 0; i < take; i++) {
+        box.left = 4 + i * (fs + tracking);
+        box.right = box.left + fs;
+        DrawTextW(dc, zh + offset + i, 1, &box, flags);
+      }
+    } else {
+      DrawTextW(dc, zh + offset, take, &box, flags);
+    }
     offset += take;
   }
   GdiFlush();
@@ -155,6 +172,11 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
     return 0;
   float X = (left + right) * .5f, Y = (top + bottom) * .5f + line * .065f,
         A = .5f * W * size / fs, B = .5f * H * size / fs, Z = p->z;
+  if (menu) {
+    // Restore the tall, condensed silhouette before anchoring the left edge.
+    A *= .98f;
+    B *= 1.18f;
+  }
   if ((line == 89 || height == 1005) && fabsf(left) < 1.f && rows == 1) {
     X = left + A;
     Y += .08f * line;
