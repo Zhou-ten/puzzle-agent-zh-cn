@@ -39,6 +39,7 @@ static HRESULT WINAPI create(IDirect3D9 *api, UINT adapter, D3DDEVTYPE type,
     copyTable(&device, (*out)->lpVtbl, sizeof device);
     hooks = orig;
     window = wnd ? wnd : pp->hDeviceWindow;
+    readResolution(*out);
     install();
     (*out)->lpVtbl = &hooks;
   }

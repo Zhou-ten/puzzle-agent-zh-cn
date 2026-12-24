@@ -35,7 +35,9 @@ static const wchar_t *spoken(unsigned key, int last) {
   case 124507022u: return L"再见。";
   case 2090579609u: return L"噢，不……";
   case 708590086u: return L"宇航员？";
-  case 2264678187u: return L"当然！";
+  case 2264678187u: return last=='.' ? L"那还用说。" : L"当然！";
+  case 1071839543u: return last=='.' ? L"他朋友怎么失踪的。" : find(key);
+  case 1908636473u: return last=='.' ? L"宇航员……" : find(key);
   case 193487696u: return L"可是……";
   case 2090863769u: return L"这个嘛……";
   case 262915622u: return L"艾萨克？";
@@ -181,6 +183,22 @@ static int wrapText(const wchar_t *z, int n, const int *adv, int width, int pad,
   }
   return k;
 }
+// Rewrap a short final line in a centered bubble, without adding rows,
+// changing the type size, or moving any glyph during its reveal.
+static void balanceCaption(const wchar_t *z, int n, const int *adv, int em,
+                           int span, LineBox *rows, int count) {
+  if (count < 2 || rows[count - 1].width > 3 * em ||
+      wcschr(z, L'\n') || wcspbrk(z, L"①②③④⑤⑥"))
+    return;
+  LineBox trial[96];
+  for (int w = (adv[n] + count - 1) / count; w < span; w += em / 2) {
+    if (wrapText(z, n, adv, w, em, trial) == count &&
+        trial[count - 1].width > rows[count - 1].width) {
+      memcpy(rows, trial, count * sizeof(*trial));
+      break;
+    }
+  }
+}
 static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H);
 // Topic IDs from the dialogue choices. The evaluation sheet and the
 // notebook share a font and an origin, so geometry alone cannot tell them
@@ -285,6 +303,8 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
       size *= .94f;
       continue;
     }
+    if (height == 936)
+      balanceCaption(zh, n, adv, em, span, rows, count);
     W = 0;
     for (int k = 0; k < count; k++)
       W = max(W, rows[k].width + rows[k].indent);
@@ -314,18 +334,20 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   }
   W += 12;
   H += 12;
+  int detail = maskDensity(W, H);
   BITMAPINFO bi = {0};
   bi.bmiHeader =
-      (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), W, -H, 1, 32, BI_RGB};
+      (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), W * detail, -H * detail, 1, 32, BI_RGB};
   DWORD *bits = NULL;
   HBITMAP bm =
       CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
   int ok = 0;
   if (bits) {
     SelectObject(dc, bm);
+    scaleInk(dc, detail);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, 0xffffff);
-    memset(bits, 0, W * H * 4);
+    memset(bits, 0, W * H * 4 * detail * detail);
     TEXTMETRICW tm;
     GetTextMetricsW(dc, &tm);
     int y = 6 + (pitch - tm.tmHeight) / 2;
@@ -348,7 +370,7 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
       y += pitch;
     }
     GdiFlush();
-    ok = inkMask(d, l, bits, W, H);
+    ok = inkMask(d, l, bits, W * detail, H * detail);
   }
   DeleteDC(dc);
   DeleteObject(font);

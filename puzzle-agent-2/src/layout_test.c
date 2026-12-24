@@ -22,9 +22,27 @@ int main(void) {
   int cols = 0;
   CHECK(!wcscmp(find(2090551351u), L"取消"));
   CHECK(!wcscmp(spoken(2090551351u, '.'), L"没有。"));
+  // The game submits each four-row bubble as an independent caption.
+  CHECK(wcsstr(spoken(163217714u, '4'), L"物崎半治"));
+  CHECK(!wcscmp(spoken(645995315u, '!'), L"四龙级！"));
+  CHECK(wcsstr(spoken(537056935u, '.'), L"工厂领班"));
+  CHECK(wcsstr(spoken(1667660353u, '.'), L"合理的解释"));
+  CHECK(wcsstr(spoken(3400921098u, 'd'), L"艾萨克·达夫纳"));
+  CHECK(wcsstr(spoken(1861420856u, '.'), L"水落石出"));
+  CHECK(!wcscmp(find(1071839543u), L"失踪的朋友"));
+  CHECK(wcsstr(spoken(1071839543u, '.'), L"怎么失踪"));
   CHECK(occurrences(find(1624825953u), L'\n') == 4);
   CHECK(occurrences(find(810658116u), L'\n') == 6);
   install();
+  CHECK(textDensity(1024, 768) == 1);
+  CHECK(textDensity(1280, 720) == 1);
+  CHECK(textDensity(1920, 1080) == 2);
+  CHECK(textDensity(2560, 1440) == 2);
+  CHECK(textDensity(3840, 2160) == 3);
+  density = 3;
+  CHECK(maskDensity(288, 90) == 3);
+  CHECK(maskDensity(1800, 420) == 1);
+  density = 1;
   CHECK(!wcscmp(find(256358465u),L"达里尔"));
   CHECK(!wcscmp(find(4164854303u),L"达雷尔"));
   CHECK(wcsstr(find(1624825953u),L"达雷尔"));

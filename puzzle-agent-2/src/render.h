@@ -56,6 +56,43 @@ static VB *buffer(Dev *d, const void *data, int bytes) {
   v->lpVtbl->Unlock(v);
   return v;
 }
+// Keep the original line boxes in game units. Increase only the sampling
+// density of the glyphs, so a resolution change cannot reflow the caption.
+static int density = 1;
+static int textDensity(UINT width, UINT height) {
+  UINT lines = min(height, width * 9 / 16);
+  return lines >= 1800 ? 3 : lines >= 1000 ? 2 : 1;
+}
+static void readResolution(Dev *d) {
+  IDirect3DSurface9 *back = NULL;
+  D3DSURFACE_DESC desc;
+  if (SUCCEEDED(orig.GetBackBuffer(d, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) {
+    if (SUCCEEDED(back->lpVtbl->GetDesc(back, &desc)))
+      density = textDensity(desc.Width, desc.Height);
+    back->lpVtbl->Release(back);
+  }
+}
+static HRESULT WINAPI resizeDisplay(Dev *d, D3DPRESENT_PARAMETERS *pp) {
+  for (int j = 0; j < COUNT(cache); j++)
+    clear(cache + j);
+  HRESULT hr = orig.Reset(d, pp);
+  if (SUCCEEDED(hr))
+    readResolution(d);
+  return hr;
+}
+static int maskDensity(int w, int h) {
+  int s = density;
+  while (s > 1 && (w * s > 2048 || h * s > 2048 || w * h * s * s > 1250000))
+    s--;
+  return s;
+}
+static void scaleInk(HDC dc, int s) {
+  if (s > 1) {
+    SetMapMode(dc, MM_ANISOTROPIC);
+    SetWindowExtEx(dc, 1, 1, NULL);
+    SetViewportExtEx(dc, s, s, NULL);
+  }
+}
 #include "pencil.h"
 static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H) {
   Tex *t = NULL;
@@ -117,12 +154,13 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
       tracking = 0;
   int W = fs * (cols + (rows > 1)) + 8, H = (int)(fs * 1.14 * rows) + 8;
   W += tracking * (cols - 1);
+  int detail = maskDensity(W, H);
   HDC dc = CreateCompatibleDC(NULL);
   if (!dc)
     return 0;
   BITMAPINFO bi = {0};
   bi.bmiHeader =
-      (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), W, -H, 1, 32, BI_RGB};
+      (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), W * detail, -H * detail, 1, 32, BI_RGB};
   DWORD *bits = NULL;
   HBITMAP bm =
       CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
@@ -136,10 +174,11 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
     return 0;
   }
   SelectObject(dc, bm);
+  scaleInk(dc, detail);
   SelectObject(dc, font);
   SetBkMode(dc, TRANSPARENT);
   SetTextColor(dc, 0xffffff);
-  memset(bits, 0, W * H * 4);
+  memset(bits, 0, W * H * 4 * detail * detail);
   int offset = 0;
   for (int k = 0; k < rows; k++) {
     int take = min(cols, count - offset);
@@ -164,7 +203,7 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
     offset += take;
   }
   GdiFlush();
-  inkMask(d, l, bits, W, H);
+  inkMask(d, l, bits, W * detail, H * detail);
   DeleteDC(dc);
   DeleteObject(bm);
   DeleteObject(font);
@@ -257,7 +296,7 @@ static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
     id = id * 33 + (int)(pos[j].y * 8);
   }
   Label *l = cache;
-  for (int j = 0; j < COUNT(cache); j++) {
+  for (int j = 0; j < COUNT(cache) / density; j++) {
     if (cache[j].hash == id && cache[j].tex) {
       l = cache + j;
       break;
@@ -350,4 +389,5 @@ static void install(void) {
     listening = SetWindowSubclass(window, languageKey, 1, 0);
   hooks.DrawIndexedPrimitive = draw;
   hooks.EndScene = end;
+  hooks.Reset = resizeDisplay;
 }
