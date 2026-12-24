@@ -183,21 +183,49 @@ static int wrapText(const wchar_t *z, int n, const int *adv, int width, int pad,
   }
   return k;
 }
-// Rewrap a short final line in a centered bubble, without adding rows,
-// changing the type size, or moving any glyph during its reveal.
-static void balanceCaption(const wchar_t *z, int n, const int *adv, int em,
-                           int span, LineBox *rows, int count) {
-  if (count < 2 || rows[count - 1].width > 3 * em ||
-      wcschr(z, L'\n') || wcspbrk(z, L"①②③④⑤⑥"))
-    return;
-  LineBox trial[96];
-  for (int w = (adv[n] + count - 1) / count; w < span; w += em / 2) {
-    if (wrapText(z, n, adv, w, em, trial) == count &&
-        trial[count - 1].width > rows[count - 1].width) {
-      memcpy(rows, trial, count * sizeof(*trial));
-      break;
+// One page occupies the same bubble even when the English continuation
+// is a single word. Use the full panel and the game's fixed line metric.
+static float captionSize(float line) { return .70f * line; }
+static int captionLines(const wchar_t *z, int n, const int *adv, int em,
+                        LineBox *rows) {
+  // At 103 units per English row, eleven fullwidth characters fit the
+  // 800-unit panel. Prefer balanced lines and natural phrase boundaries.
+  int best[1025], next[1025];
+  int width = 11 * em;
+  best[n] = 0;
+  for (int i = n - 1; i >= 0; --i) {
+    best[i] = INT_MAX;
+    for (int j = i + 1; j <= n; ++j) {
+      int w = adv[j] - adv[i];
+      if (w > width || z[j - 1] == L'\n')
+        break;
+      int stop = j == n || z[j] == L'\n';
+      if (!stop && (disallowStart(z[j]) || wcschr(L"（【《“‘", z[j - 1]) ||
+                    wordBoundaryBlocked(z, n, j)))
+        continue;
+      int k = j + (j < n && z[j] == L'\n');
+      if (best[k] == INT_MAX)
+        continue;
+      int cost = best[k] + (width - w) * (width - w) / (em * em);
+      if (!stop && !softBreak(z[j - 1]))
+        cost += 9;
+      if (cost < best[i]) {
+        best[i] = cost;
+        next[i] = j;
+      }
     }
   }
+  if (best[0] == INT_MAX)
+    return wrapText(z, n, adv, width, em, rows);
+  int count = 0;
+  for (int i = 0; i < n;) {
+    if (count == 96)
+      return 0;
+    int j = next[i];
+    rows[count++] = (LineBox){i, j, 0, adv[j] - adv[i], 0};
+    i = j + (j < n && z[j] == L'\n');
+  }
+  return count;
 }
 static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H);
 // Topic IDs from the dialogue choices. The evaluation sheet and the
@@ -292,30 +320,32 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   // Size every row against the same column, never the English word width.
   if (notebook)
     width = 4.5f * line;
-  float size = line * (height == 936 || (paper && !rules) ? .60f : .62f);
+  int dialogue = height == 936;
+  float size = dialogue ? captionSize(line) : line * (paper && !rules ? .60f : .62f);
   float allowed = h * (paper ? 1.0f : 1.05f);
   LineBox rows[96];
   int count = 0, W = 0, H = 0, gap = 0, pitch = 0;
   for (int j = 0; j < 60; j++) {
     int span = min(2000, (int)(width * em / size));
-    count = wrapText(zh, n, adv, span, em, rows);
+    count = dialogue ? captionLines(zh, n, adv, em, rows)
+                     : wrapText(zh, n, adv, span, em, rows);
     if (!count) {
+      if (dialogue)
+        break;
       size *= .94f;
       continue;
     }
-    if (height == 936)
-      balanceCaption(zh, n, adv, em, span, rows, count);
     W = 0;
     for (int k = 0; k < count; k++)
       W = max(W, rows[k].width + rows[k].indent);
     pitch = (int)(em * (alignLeft ? (rules ? 1.39f : 1.29f) : 1.20f));
     gap = rules > 1 ? em / 4 : 0;
     H = pitch * count + gap * max(0, rules - 1);
-    if (H * size / em <= allowed && W * size / em <= width + .1f)
+    if (dialogue || (H * size / em <= allowed && W * size / em <= width + .1f))
       break;
     size *= .96f;
   }
-  if (!count || !W || W > 2032 || H > 2032 || H * size / em > allowed + 1) {
+  if (!count || !W || W > 2032 || H > 2032 || (!dialogue && H * size / em > allowed + 1)) {
     DeleteDC(dc);
     DeleteObject(font);
     return 0;
@@ -380,6 +410,10 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   float dx = scale * W * .5f, dy = scale * H * .5f;
   float cx = alignLeft ? left + dx - 6 * scale : left + w * .5f;
   float cy = paper ? top - dy + (rules ? 6 : 9) * scale : top - h * .5f;
+  // Paged captions keep the first page's top edge on subsequent pages.
+  // The game places the bubble's center at local y=0 on every page.
+  if (dialogue && top > 0 && fabsf(cx) < 1)
+    cy = 0;
   // Place square Chinese characters above the notebook ruling, leaving
   // the space used by English descenders below the line.
   if (notebook)

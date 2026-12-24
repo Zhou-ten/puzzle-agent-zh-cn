@@ -31,6 +31,12 @@ int main(void) {
   CHECK(wcsstr(spoken(1861420856u, '.'), L"水落石出"));
   CHECK(!wcscmp(find(1071839543u), L"失踪的朋友"));
   CHECK(wcsstr(spoken(1071839543u, '.'), L"怎么失踪"));
+  CHECK(bookLabel(1008, 0, 1680873630u));
+  CHECK(bookLabel(1008, 0, 2160836613u));
+  CHECK(bookLabel(900, 0, 1445619740u));
+  CHECK(!bookLabel(1008, -125, 2734312619u));
+  CHECK(!bookLabel(980, 0, 2160836613u));
+  CHECK(fabsf(captionSize(103) - 72.1f) < .01f);
   CHECK(occurrences(find(1624825953u), L'\n') == 4);
   CHECK(occurrences(find(810658116u), L'\n') == 6);
   install();
@@ -63,6 +69,26 @@ int main(void) {
                     DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, faces[f]);
     CHECK(font);
     HGDIOBJ old = SelectObject(dc, font);
+    unsigned bubbles[] = {163217714u, 645995315u, 537056935u, 1667660353u,
+                          3400921098u, 1861420856u, 1227478061u, 248063261u,
+                          1679745862u, 3514507318u, 310586065u, 1575877799u};
+    for (int i = 0; i < COUNT(bubbles); ++i) {
+      id = bubbles[i];
+      const wchar_t *z = find(id);
+      CHECK(z);
+      int n = wcslen(z), adv[1025] = {0}, fit;
+      SIZE sz;
+      CHECK(GetTextExtentExPointW(dc, z, n, INT_MAX, &fit, adv + 1, &sz));
+      LineBox b[96];
+      int m = captionLines(z, n, adv, 48, b);
+      CHECK(m >= 1 && m <= 4 && b[m - 1].to == n);
+      if (id == 1679745862u || id == 1667660353u)
+        CHECK(m == 1);
+      for (int j = 0; j < m; j++) {
+        CHECK(b[j].width * captionSize(103) / 48 <= 800);
+        CHECK(!disallowStart(z[b[j].from]));
+      }
+    }
     for (int i = 0; i < COUNT(dict); i++) {
       id = dict[i].hash;
       const wchar_t *z = dict[i].zh;

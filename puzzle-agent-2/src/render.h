@@ -112,6 +112,19 @@ static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H) {
   }
   return l->tex != NULL;
 }
+// The book and puzzle tab start at x=0. Centered buttons in these same
+// fonts have a negative origin. The 980px evaluation sheet is independent.
+static int bookLabel(int height, float left, unsigned key) {
+  if (fabsf(left) >= 1.f)
+    return 0;
+  if (height == 1008)
+    return 1;
+  if (height == 900)
+    return key == 1445619740u || key == 70895119u || key == 3314007148u ||
+           key == 2340731072u;
+  return height == 884 && (key == 1130985855u || key == 3767032180u ||
+                            key == 1860839910u || key == 1134322901u);
+}
 // Render a white alpha mask, retaining the game shader for fades, shadows and
 // color.
 static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
@@ -148,6 +161,7 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
   // Heavyweight menu labels share a line with a hand-drawn underline.
   // Keep their layout independent of puzzle buttons and the Score Board.
   int menu = height == 1005 && rows == 1;
+  int book = bookLabel(height, left, key);
   int tracking = menu ? fs / 16 : 0;
   for (int i = 0; tracking && i < count; i++)
     if (zh[i] < 0x4e00 || zh[i] > 0x9fff)
@@ -190,6 +204,12 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
     RECT box = {1, 4 + (int)(k * fs * 1.14), W - 1,
                 4 + (int)((k + 1) * fs * 1.14)};
     UINT flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP;
+    if (book) {
+      // Digits and spaces occupy less than one CJK cell. Do not center
+      // their ink inside the wider, conservatively sized backing bitmap.
+      flags = (flags & ~DT_CENTER) | DT_LEFT;
+      box.left = 4;
+    }
     if (tracking) {
       // Give adjacent bold strokes a little air at small resolutions.
       for (int i = 0; i < take; i++) {
@@ -216,7 +236,9 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
     A *= .98f;
     B *= 1.18f;
   }
-  if ((line == 89 || height == 1005) && fabsf(left) < 1.f && rows == 1) {
+  if (book) {
+    X = left + A - 4 * size / fs;
+  } else if ((line == 89 || height == 1005) && fabsf(left) < 1.f && rows == 1) {
     X = left + A;
     Y += .08f * line;
   }
