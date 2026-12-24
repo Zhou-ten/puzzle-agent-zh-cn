@@ -1,0 +1,331 @@
+#include "dict.h"
+#include "glyphs.h"
+#include <commctrl.h>
+#include <math.h>
+#define COUNT(x) (sizeof(x) / sizeof(*x))
+typedef IDirect3DVertexBuffer9 VB;
+typedef IDirect3DTexture9 Tex;
+typedef struct {
+  float x, y, z;
+} Pos;
+typedef struct {
+  float u, v;
+} UV;
+typedef struct {
+  unsigned hash, age;
+  Tex *tex;
+  VB *vb, *uv;
+} Label;
+static Label cache[96];
+static unsigned tick;
+static int enabled = 1, held;
+static HWND window;
+static unsigned char byUV[12][1024][512];
+static int known[1025];
+static const wchar_t *find(unsigned key) {
+  int a = 0, b = COUNT(dict);
+  while (a < b) {
+    int m = (a + b) / 2;
+    if (dict[m].hash < key)
+      a = m + 1;
+    else
+      b = m;
+  }
+  return a < COUNT(dict) && dict[a].hash == key ? dict[a].zh : NULL;
+}
+static void clear(Label *l) {
+  if (l->tex)
+    l->tex->lpVtbl->Release(l->tex);
+  if (l->vb)
+    l->vb->lpVtbl->Release(l->vb);
+  if (l->uv)
+    l->uv->lpVtbl->Release(l->uv);
+  memset(l, 0, sizeof(*l));
+}
+static VB *buffer(Dev *d, const void *data, int bytes) {
+  VB *v = NULL;
+  void *p;
+  if (FAILED(orig.CreateVertexBuffer(d, bytes, D3DUSAGE_WRITEONLY, 0,
+                                     D3DPOOL_MANAGED, &v, NULL)))
+    return NULL;
+  if (FAILED(v->lpVtbl->Lock(v, 0, bytes, &p, 0))) {
+    v->lpVtbl->Release(v);
+    return NULL;
+  }
+  memcpy(p, data, bytes);
+  v->lpVtbl->Unlock(v);
+  return v;
+}
+#include "pencil.h"
+static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H) {
+  Tex *t = NULL;
+  D3DLOCKED_RECT r;
+  if (SUCCEEDED(orig.CreateTexture(d, W, H, 1, 0, D3DFMT_A8R8G8B8,
+                                   D3DPOOL_MANAGED, &t, NULL))) {
+    if (SUCCEEDED(t->lpVtbl->LockRect(t, 0, &r, NULL, 0))) {
+      for (int y = 0; y < H; y++) {
+        DWORD *dst = (DWORD *)((char *)r.pBits + y * r.Pitch);
+        for (int x = 0; x < W; x++)
+          dst[x] = 0xffffff | (bits[y * W + x] << 24);
+      }
+      t->lpVtbl->UnlockRect(t, 0);
+      l->tex = t;
+    } else
+      t->lpVtbl->Release(t);
+  }
+  return l->tex != NULL;
+}
+// Render a white alpha mask, retaining the game shader for fades, shadows and
+// color.
+static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
+                  int height, int step, unsigned key) {
+  float left = p->x, right = left, top = p->y, bottom = top;
+  for (int j = 1; j < 4 * n; j++) {
+    left = fminf(left, p[j].x);
+    right = fmaxf(right, p[j].x);
+    top = fmaxf(top, p[j].y);
+    bottom = fminf(bottom, p[j].y);
+  }
+  float line = fabsf(p[1].y - p[0].y), w = right - left, h = top - bottom;
+  if (line < 1 || w < 1 || h < 1 || line > 256 || w > 20000 || h > 10000)
+    return 0;
+  if (height == 936 || height == 980 || wcschr(zh, L'\n') ||
+      wcspbrk(zh, L"①②③④⑤⑥")) {
+    int notebook = height == 980 && fabsf(left) < 1 && fabsf(top) < 1 &&
+                   h < line * 1.5f && notebookTopic(key);
+    return card(d, l, zh, step, height, left, top, w, h, line, p->z, notebook);
+  }
+  int count = wcslen(zh), rows = max(1, (int)roundf(h / line));
+  float size = line * .64f;
+  if (count > 4 && rows == 1 && w > line * 9)
+    rows = max(1, (int)ceilf(count * size / (w * 1.12f)));
+  int cols = (count + rows - 1) / rows;
+  if (cols < 1)
+    return 0;
+  rows = (count + cols - 1) / cols;
+  float avail = fmaxf(w * 1.07f, line * (count <= 3 ? 1.64f : 2.4f));
+  size = fminf(size, fminf(avail / cols, h * 1.10f / (rows * 1.13f)));
+  int fs = min(64, min(2032 / (cols + 1), 1776 / rows));
+  if (fs < 12)
+    return 0;
+  int W = fs * (cols + (rows > 1)) + 8, H = (int)(fs * 1.14 * rows) + 8;
+  HDC dc = CreateCompatibleDC(NULL);
+  if (!dc)
+    return 0;
+  BITMAPINFO bi = {0};
+  bi.bmiHeader =
+      (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), W, -H, 1, 32, BI_RGB};
+  DWORD *bits = NULL;
+  HBITMAP bm =
+      CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+  HFONT font =
+      CreateFontW(-fs, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                  0, 0, ANTIALIASED_QUALITY, 0, L"Microsoft YaHei");
+  if (!bits || !font) {
+    DeleteDC(dc);
+    DeleteObject(bm);
+    DeleteObject(font);
+    return 0;
+  }
+  SelectObject(dc, bm);
+  SelectObject(dc, font);
+  SetBkMode(dc, TRANSPARENT);
+  SetTextColor(dc, 0xffffff);
+  memset(bits, 0, W * H * 4);
+  int offset = 0;
+  for (int k = 0; k < rows; k++) {
+    int take = min(cols, count - offset);
+    if (!take)
+      break;
+    // Keep closing punctuation on the preceding line when there is room.
+    if (offset + take < count && wcschr(L"，。、？！：）”", zh[offset + take]))
+      take++;
+    RECT box = {1, 4 + (int)(k * fs * 1.14), W - 1,
+                4 + (int)((k + 1) * fs * 1.14)};
+    DrawTextW(dc, zh + offset, take, &box,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+    offset += take;
+  }
+  GdiFlush();
+  inkMask(d, l, bits, W, H);
+  DeleteDC(dc);
+  DeleteObject(bm);
+  DeleteObject(font);
+  if (!l->tex)
+    return 0;
+  float X = (left + right) * .5f, Y = (top + bottom) * .5f + line * .065f,
+        A = .5f * W * size / fs, B = .5f * H * size / fs, Z = p->z;
+  if ((line == 89 || height == 1005) && fabsf(left) < 1.f && rows == 1) {
+    X = left + A;
+    Y += .08f * line;
+  }
+  Pos rect[] = {{X - A, Y + B, Z},
+                {X - A, Y - B, Z},
+                {X + A, Y - B, Z},
+                {X + A, Y + B, Z}};
+  UV uv[] = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+  l->vb = buffer(d, rect, sizeof rect);
+  l->uv = buffer(d, uv, sizeof uv);
+  if (!l->vb || !l->uv) {
+    clear(l);
+    return 0;
+  }
+  return 1;
+}
+// Position and UV streams contain one four-vertex quad per English glyph.
+static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
+  VB *v = 0, *u = 0;
+  UINT o, s, q, t;
+  int done = 0;
+  if (FAILED(orig.GetStreamSource(d, 0, &v, &o, &s)) || !v)
+    return 0;
+  if (s != 12 || FAILED(orig.GetStreamSource(d, 1, &u, &q, &t)) || !u || t != 8)
+    goto exit;
+  UV *uv;
+  Pos *pos;
+  int cap = n;
+  if ((height == 936 || (height == 980 && !start)) && nv % 4 == 0 &&
+      nv / 4 >= n && nv / 4 <= 2048)
+    cap = nv / 4;
+  if (FAILED(
+          u->lpVtbl->Lock(u, q, cap * 4 * t, (void **)&uv, D3DLOCK_READONLY)))
+    goto exit;
+  if (FAILED(v->lpVtbl->Lock(v, o, cap * 4 * s, (void **)&pos,
+                             D3DLOCK_READONLY))) {
+    u->lpVtbl->Unlock(u);
+    goto exit;
+  }
+  // Heavyweight and Score Board have the same bitmap dimensions.
+  // Slot 1005 stores the alternate UV map at the original 1004px scale.
+  if (height == 1004) {
+    int score = 0;
+    for (int j = 0; j < n; j++)
+      score += !!glyphAt(uv[4*j], 1005) - !!glyphAt(uv[4*j], 1004);
+    if (score > 0) height = 1005;
+  }
+  Caption a = identify(height, pos, uv, cap, n, start / 6);
+  u->lpVtbl->Unlock(u);
+  const wchar_t *zh = a.zh;
+  if (!zh || !a.total) {
+    v->lpVtbl->Unlock(v);
+    goto exit;
+  }
+  if (height == 936 && start > 0) {
+    // A translated first page already carries the entire caption.
+    v->lpVtbl->Unlock(v);
+    done = 1;
+    goto exit;
+  }
+  n = a.total;
+  int len = (int)wcslen(zh);
+  int step = (a.visible * len + n - 1) / n;
+  // On the evaluation sheet, write the first and last characters in sync
+  // with their English counterparts. Keep the bubble timing independent.
+  if (height == 980 && a.visible < n)
+    step = 1 + (a.visible - 1) * (len - 1) / (n - 1);
+  if (height == 936 && a.visible >= n - 1)
+    step = len;
+  if (step < 1)
+    step = 1;
+  unsigned id = ((a.key * 31 + height) * 31 + step) * 31 + a.last;
+  for (int j = 0; j < len; j++)
+    id = id * 33 + zh[j];
+  for (int j = 0; j < 4 * n; j++) {
+    id = id * 33 + (int)(pos[j].x * 8);
+    id = id * 33 + (int)(pos[j].y * 8);
+  }
+  Label *l = cache;
+  for (int j = 0; j < COUNT(cache); j++) {
+    if (cache[j].hash == id && cache[j].tex) {
+      l = cache + j;
+      break;
+    }
+    if (cache[j].age < l->age)
+      l = cache + j;
+  }
+  if (!l->tex || l->hash != id) {
+    clear(l);
+    if (raster(d, l, zh, pos, n, height, step, a.key))
+      l->hash = id;
+  }
+  v->lpVtbl->Unlock(v);
+  if (!l->tex)
+    goto exit;
+  l->age = ++tick;
+  IDirect3DBaseTexture9 *old = 0;
+  orig.GetTexture(d, 0, &old);
+  orig.SetTexture(d, 0, (void *)l->tex);
+  orig.SetStreamSource(d, 0, l->vb, 0, 12);
+  orig.SetStreamSource(d, 1, l->uv, 0, 8);
+  done = SUCCEEDED(
+      orig.DrawIndexedPrimitive(d, D3DPT_TRIANGLELIST, 0, 0, 4, start, 2));
+  orig.SetStreamSource(d, 0, v, o, s);
+  orig.SetStreamSource(d, 1, u, q, t);
+  orig.SetTexture(d, 0, old);
+  if (old)
+    old->lpVtbl->Release(old);
+exit:
+  v->lpVtbl->Release(v);
+  if (u)
+    u->lpVtbl->Release(u);
+  return done;
+}
+static HRESULT WINAPI draw(Dev *d, D3DPRIMITIVETYPE t, INT base, UINT m,
+                           UINT nv, UINT i, UINT n) {
+  if (enabled && t == D3DPT_TRIANGLELIST && n >= 2 && n <= 4096 && n % 2 == 0 &&
+      base + m == 0) {
+    IDirect3DBaseTexture9 *tx = NULL;
+    if (SUCCEEDED(orig.GetTexture(d, 0, &tx)) && tx) {
+      D3DSURFACE_DESC a = {0};
+      if (tx->lpVtbl->GetType(tx) == D3DRTYPE_TEXTURE) {
+        Tex *b = (void *)tx;
+        b->lpVtbl->GetLevelDesc(b, 0, &a);
+      }
+      tx->lpVtbl->Release(tx);
+      if (a.Width == 512 && a.Height < COUNT(known) && known[a.Height] &&
+          translate(d, a.Height, n / 2, i, nv))
+        return D3D_OK;
+    }
+  }
+  return orig.DrawIndexedPrimitive(d, t, base, m, nv, i, n);
+}
+static void toggle(int down) {
+  if (down && !held)
+    enabled = !enabled;
+  held = down;
+}
+// A short tap can start and finish between two frames. Use the game's
+// own key messages, ignoring repeats and clearing state on focus loss.
+static BOOL listening;
+static LRESULT CALLBACK languageKey(HWND w, UINT message, WPARAM vk,
+                                    LPARAM info, UINT_PTR id, DWORD_PTR data) {
+  if (message == WM_KEYDOWN && vk == VK_F8 && !(info & (1L << 30)))
+    toggle(1);
+  if ((message == WM_KEYUP && vk == VK_F8) || message == WM_KILLFOCUS)
+    toggle(0);
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(w, languageKey, id);
+    listening = FALSE;
+    window = NULL;
+  }
+  return DefSubclassProc(w, message, vk, info);
+}
+static HRESULT WINAPI end(Dev *d) {
+  if (!listening && window)
+    toggle(GetForegroundWindow() == window &&
+           (GetAsyncKeyState(VK_F8) & 0x8000));
+  return orig.EndScene(d);
+}
+static void install(void) {
+  int slot = 0;
+  for (int j = 0; j < COUNT(glyphs); j++) {
+    const unsigned short *g = glyphs[j];
+    if (!known[g[0]])
+      known[g[0]] = ++slot;
+    byUV[known[g[0]]][g[2]][g[1]] = g[3];
+  }
+  if (window)
+    listening = SetWindowSubclass(window, languageKey, 1, 0);
+  hooks.DrawIndexedPrimitive = draw;
+  hooks.EndScene = end;
+}
