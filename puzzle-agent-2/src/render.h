@@ -13,10 +13,16 @@ typedef struct {
 } UV;
 typedef struct {
   unsigned hash, age;
+  unsigned bytes;
+  int step, detail;
   Tex *tex;
   VB *vb, *uv;
 } Label;
 static Label cache[96];
+// Budget the managed texture copies, including partially revealed lines.
+// The 32-bit game also needs address space when loading the next scene.
+#define MASK_BUDGET (8u * 1024 * 1024)
+static int compactMask;
 static unsigned tick;
 static int enabled = 1, held;
 static HWND window;
@@ -81,7 +87,7 @@ static HRESULT WINAPI resizeDisplay(Dev *d, D3DPRESENT_PARAMETERS *pp) {
   return hr;
 }
 static int maskDensity(int w, int h) {
-  int s = density;
+  int s = compactMask ? 1 : density;
   while (s > 1 && (w * s > 2048 || h * s > 2048 || w * h * s * s > 1250000))
     s--;
   return s;
@@ -94,23 +100,54 @@ static void scaleInk(HDC dc, int s) {
   }
 }
 #include "pencil.h"
-static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H) {
-  Tex *t = NULL;
-  D3DLOCKED_RECT r;
-  if (SUCCEEDED(orig.CreateTexture(d, W, H, 1, 0, D3DFMT_A8R8G8B8,
-                                   D3DPOOL_MANAGED, &t, NULL))) {
-    if (SUCCEEDED(t->lpVtbl->LockRect(t, 0, &r, NULL, 0))) {
-      for (int y = 0; y < H; y++) {
-        DWORD *dst = (DWORD *)((char *)r.pBits + y * r.Pitch);
-        for (int x = 0; x < W; x++)
-          dst[x] = 0xffffff | (bits[y * W + x] << 24);
-      }
-      t->lpVtbl->UnlockRect(t, 0);
-      l->tex = t;
-    } else
-      t->lpVtbl->Release(t);
+static void trimMasks(unsigned incoming, Label *keep) {
+  for (;;) {
+    unsigned used = incoming;
+    Label *oldest = NULL;
+    for (int j = 0; j < COUNT(cache); j++) {
+      Label *item = cache + j;
+      if (item == keep || !item->tex)
+        continue;
+      used += item->bytes;
+      if (!oldest || item->age < oldest->age)
+        oldest = item;
+    }
+    if (!oldest || used <= MASK_BUDGET)
+      return;
+    clear(oldest);
   }
-  return l->tex != NULL;
+}
+static int inkMask(Dev *d, Label *l, DWORD *bits, int W, int H) {
+  Tex *t = l->tex;
+  D3DLOCKED_RECT r;
+  unsigned bytes = W * H * 4u;
+  if (t) {
+    D3DSURFACE_DESC desc;
+    if (FAILED(t->lpVtbl->GetLevelDesc(t, 0, &desc)) ||
+        desc.Width != W || desc.Height != H)
+      return 0;
+  } else {
+    trimMasks(bytes, l);
+    if (FAILED(orig.CreateTexture(d, W, H, 1, 0, D3DFMT_A8R8G8B8,
+                                  D3DPOOL_MANAGED, &t, NULL)))
+      return 0;
+  }
+  if (FAILED(t->lpVtbl->LockRect(t, 0, &r, NULL, 0))) {
+    if (!l->tex) t->lpVtbl->Release(t);
+    return 0;
+  }
+  for (int y = 0; y < H; y++) {
+    DWORD *dst = (DWORD *)((char *)r.pBits + y * r.Pitch);
+    for (int x = 0; x < W; x++)
+      dst[x] = 0xffffff | (bits[y * W + x] << 24);
+  }
+  if (FAILED(t->lpVtbl->UnlockRect(t, 0))) {
+    if (!l->tex) t->lpVtbl->Release(t);
+    return 0;
+  }
+  l->tex = t;
+  l->bytes = bytes;
+  return 1;
 }
 // The book and puzzle tab start at x=0. Centered buttons in these same
 // fonts have a negative origin. The 980px evaluation sheet is independent.
@@ -223,12 +260,14 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
     offset += take;
   }
   GdiFlush();
-  inkMask(d, l, bits, W * detail, H * detail);
+  int uploaded = inkMask(d, l, bits, W * detail, H * detail);
   DeleteDC(dc);
   DeleteObject(bm);
   DeleteObject(font);
-  if (!l->tex)
+  if (!uploaded)
     return 0;
+  if (l->vb && l->uv)
+    return 1;
   float X = (left + right) * .5f, Y = (top + bottom) * .5f + line * .065f,
         A = .5f * W * size / fs, B = .5f * H * size / fs, Z = p->z;
   if (menu) {
@@ -254,6 +293,32 @@ static int raster(Dev *d, Label *l, const wchar_t *zh, Pos *p, int n,
     return 0;
   }
   return 1;
+}
+// The entire caption occupies one quad. A pass without alpha blending or
+// testing would paint its transparent margins as a solid tinted rectangle.
+static int drawMask(Dev *d) {
+  DWORD blend, test, src, dst, op;
+  if (FAILED(orig.GetRenderState(d, D3DRS_ALPHABLENDENABLE, &blend)) ||
+      FAILED(orig.GetRenderState(d, D3DRS_ALPHATESTENABLE, &test)))
+    return 0;
+  if (blend || test)
+    return SUCCEEDED(orig.DrawIndexedPrimitive(
+        d, D3DPT_TRIANGLELIST, 0, 0, 4, 0, 2));
+  if (FAILED(orig.GetRenderState(d, D3DRS_SRCBLEND, &src)) ||
+      FAILED(orig.GetRenderState(d, D3DRS_DESTBLEND, &dst)) ||
+      FAILED(orig.GetRenderState(d, D3DRS_BLENDOP, &op)))
+    return 0;
+  int ok = SUCCEEDED(orig.SetRenderState(d, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA)) &&
+           SUCCEEDED(orig.SetRenderState(d, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA)) &&
+           SUCCEEDED(orig.SetRenderState(d, D3DRS_BLENDOP, D3DBLENDOP_ADD)) &&
+           SUCCEEDED(orig.SetRenderState(d, D3DRS_ALPHABLENDENABLE, TRUE)) &&
+           SUCCEEDED(orig.DrawIndexedPrimitive(
+               d, D3DPT_TRIANGLELIST, 0, 0, 4, 0, 2));
+  orig.SetRenderState(d, D3DRS_ALPHABLENDENABLE, blend);
+  orig.SetRenderState(d, D3DRS_BLENDOP, op);
+  orig.SetRenderState(d, D3DRS_DESTBLEND, dst);
+  orig.SetRenderState(d, D3DRS_SRCBLEND, src);
+  return ok;
 }
 // Position and UV streams contain one four-vertex quad per English glyph.
 static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
@@ -310,12 +375,15 @@ static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
     step = len;
   if (step < 1)
     step = 1;
-  unsigned id = ((a.key * 31 + height) * 31 + step) * 31 + a.last;
+  // Only the alpha mask changes during reveal. Keep one texture and one
+  // pair of vertex buffers per layout, even across a language switch.
+  unsigned id = (a.key * 31 + height) * 31 + a.last;
   for (int j = 0; j < len; j++)
     id = id * 33 + zh[j];
   for (int j = 0; j < 4 * n; j++) {
     id = id * 33 + (int)(pos[j].x * 8);
     id = id * 33 + (int)(pos[j].y * 8);
+    id = id * 33 + (int)(pos[j].z * 4096);
   }
   Label *l = cache;
   for (int j = 0; j < COUNT(cache) / density; j++) {
@@ -326,22 +394,38 @@ static int translate(Dev *d, int height, int n, UINT start, UINT nv) {
     if (cache[j].age < l->age)
       l = cache + j;
   }
-  if (!l->tex || l->hash != id) {
+  if (l->hash != id)
     clear(l);
-    if (raster(d, l, zh, pos, n, height, step, a.key))
+  if (!l->tex || l->step != step) {
+    compactMask = l->detail == 1;
+    int made = raster(d, l, zh, pos, n, height, step, a.key);
+    if (!made) {
+      // Reclaim idle masks and retry at the same game-space font size.
+      clear(l);
+      trimMasks(MASK_BUDGET, NULL);
+      compactMask = 1;
+      made = raster(d, l, zh, pos, n, height, step, a.key);
+    }
+    if (made) {
       l->hash = id;
+      l->step = step;
+      l->detail = compactMask ? 1 : density;
+    } else {
+      clear(l);
+    }
+    compactMask = 0;
   }
   v->lpVtbl->Unlock(v);
   if (!l->tex)
     goto exit;
   l->age = ++tick;
   IDirect3DBaseTexture9 *old = 0;
-  orig.GetTexture(d, 0, &old);
-  orig.SetTexture(d, 0, (void *)l->tex);
-  orig.SetStreamSource(d, 0, l->vb, 0, 12);
-  orig.SetStreamSource(d, 1, l->uv, 0, 8);
-  done = SUCCEEDED(
-      orig.DrawIndexedPrimitive(d, D3DPT_TRIANGLELIST, 0, 0, 4, start, 2));
+  if (FAILED(orig.GetTexture(d, 0, &old)))
+    goto exit;
+  if (SUCCEEDED(orig.SetTexture(d, 0, (void *)l->tex)) &&
+      SUCCEEDED(orig.SetStreamSource(d, 0, l->vb, 0, 12)) &&
+      SUCCEEDED(orig.SetStreamSource(d, 1, l->uv, 0, 8)))
+    done = drawMask(d);
   orig.SetStreamSource(d, 0, v, o, s);
   orig.SetStreamSource(d, 1, u, q, t);
   orig.SetTexture(d, 0, old);

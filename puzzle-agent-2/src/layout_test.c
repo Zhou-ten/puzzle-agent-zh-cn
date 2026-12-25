@@ -40,6 +40,24 @@ int main(void) {
   CHECK(occurrences(find(1624825953u), L'\n') == 4);
   CHECK(occurrences(find(810658116u), L'\n') == 6);
   install();
+  // The typewriter puzzle needs the original spelling on both halves
+  // of the board. The same person is translated in the notebook.
+  {
+    const char text[] = "isaacdavner";
+    UV uv[4 * (sizeof text - 1)] = {0};
+    for (int i = 0; i < sizeof text - 1; i++) {
+      int j = 0;
+      while (j < COUNT(glyphs) && (glyphs[j][0] != 676 ||
+                                    glyphs[j][3] != text[i]))
+        j++;
+      CHECK(j < COUNT(glyphs));
+      uv[4*i] = (UV){glyphs[j][1]/512.f, glyphs[j][2]/676.f};
+    }
+    Caption word = identify(676, NULL, uv, sizeof text - 1, sizeof text - 1, 0);
+    CHECK(word.key == 3429828742u && !word.zh);
+    CHECK(!wcscmp(find(word.key), L"艾萨克·达夫纳"));
+    CHECK(!wcscmp(spoken(word.key, '.'), L"艾萨克·达夫纳。"));
+  }
   CHECK(textDensity(1024, 768) == 1);
   CHECK(textDensity(1280, 720) == 1);
   CHECK(textDensity(1920, 1080) == 2);

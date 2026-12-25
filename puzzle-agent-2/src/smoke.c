@@ -144,6 +144,60 @@ int main() {
     if (translated ? count < 100 : count != 0)
       return 5;
   }
+  // Use black ink on a light background. The same label must have exactly
+  // the same silhouette after a scene switches blending off, and the next
+  // draw must see the game's state and original streams again.
+  {
+    BYTE reference[128][512];
+    int n = strlen(tests[0]);
+    ok(DEV(SetTextureStageState, 0, D3DTSS_COLORARG1, D3DTA_TFACTOR));
+    ok(DEV(SetRenderState, D3DRS_TEXTUREFACTOR, 0xff000000));
+    for (int pass = 0; pass < 3; pass++) {
+      DWORD blend = pass != 1;
+      DWORD src = blend ? D3DBLEND_SRCALPHA : D3DBLEND_ONE;
+      DWORD dst = blend ? D3DBLEND_INVSRCALPHA : D3DBLEND_ZERO;
+      ok(DEV(SetRenderState, D3DRS_ALPHABLENDENABLE, blend));
+      ok(DEV(SetRenderState, D3DRS_SRCBLEND, src));
+      ok(DEV(SetRenderState, D3DRS_DESTBLEND, dst));
+      ok(DEV(Clear, 0, NULL, D3DCLEAR_TARGET, 0xffeeeeee, 1, 0));
+      ok(call(d, BeginScene));
+      ok(DEV(DrawIndexedPrimitive, D3DPT_TRIANGLELIST, 0, 0, n * 4, 0, n * 2));
+      ok(call(d, EndScene));
+      DWORD value;
+      ok(DEV(GetRenderState, D3DRS_ALPHABLENDENABLE, &value));
+      if (value != blend) return 15;
+      ok(DEV(GetRenderState, D3DRS_SRCBLEND, &value));
+      if (value != src) return 15;
+      ok(DEV(GetRenderState, D3DRS_DESTBLEND, &value));
+      if (value != dst) return 15;
+      IDirect3DBaseTexture9 *active;
+      ok(DEV(GetTexture, 0, &active));
+      if (active != (IDirect3DBaseTexture9 *)blank) return 15;
+      call(active, Release);
+      for (int j = 0; j < 2; j++) {
+        IDirect3DVertexBuffer9 *stream;
+        UINT offset, stride;
+        ok(DEV(GetStreamSource, j, &stream, &offset, &stride));
+        if (stream != (j ? u : p) || offset || stride != (j ? 8 : 12))
+          return 15;
+        call(stream, Release);
+      }
+      ok(DEV(GetRenderTargetData, target, sys));
+      ok(call(sys, LockRect, &r, NULL, D3DLOCK_READONLY));
+      unsigned ink = 0;
+      for (int y = 0; y < 128; y++)
+        for (int x = 0; x < 512; x++) {
+          BYTE px = ((BYTE *)r.pBits)[y * r.Pitch + x * 4];
+          if (pass && reference[y][x] != px) return 16;
+          reference[y][x] = px;
+          ink += px < 170;
+        }
+      ok(call(sys, UnlockRect));
+      if (!ink) return 17;
+    }
+    ok(DEV(SetTextureStageState, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
+    printf("Black ink and state restoration passed\n");
+  }
   // A bubble reserves the entire vertex buffer. A second group holds
   // lowercase x, y and z, even when they occur in the middle of the text.
   const char *captions[] = {

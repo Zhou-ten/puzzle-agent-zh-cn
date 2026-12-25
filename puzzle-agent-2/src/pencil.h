@@ -109,6 +109,11 @@ static Caption identify(int height, Pos *p, UV *uv, int count, int drawn,
       a.key = hashGlyph(a.key, glyphAt(uv[4 * i], height));
     if (a.key != 5381u)
       a.zh = find(a.key);
+    // Missing Persons extracts letters from the draggable typewritten
+    // names. The notebook and speech bubbles use the same name keys.
+    if (height == 676 && (a.key == 3429828742u || a.key == 262915622u ||
+                          a.key == 4164854303u))
+      a.zh = NULL;
     if (height == 1008 && a.key == 2090866681u)
       a.zh = L"查看题目";
   }
@@ -407,6 +412,8 @@ static int card(Dev *d, Label *l, const wchar_t *zh, int step, int height,
   DeleteObject(bm);
   if (!ok)
     return 0;
+  if (l->vb && l->uv)
+    return 1;
   float dx = scale * W * .5f, dy = scale * H * .5f;
   float cx = alignLeft ? left + dx - 6 * scale : left + w * .5f;
   float cy = paper ? top - dy + (rules ? 6 : 9) * scale : top - h * .5f;
