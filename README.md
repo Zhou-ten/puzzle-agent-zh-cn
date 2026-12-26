@@ -2,7 +2,7 @@
 
 ## [⬇️ 第一作 · Puzzle Agent 汉化包（RC7 · ZIP）](https://github.com/Zhou-ten/puzzle-agent-zh-cn/raw/refs/heads/main/dist/PuzzleAgent-zh-CN-v0.1.0-rc7.zip)
 
-## [⬇️ 第二作 · Puzzle Agent 2 汉化包（RC5 测试版 · ZIP）](https://github.com/Zhou-ten/puzzle-agent-zh-cn/raw/refs/heads/main/dist/PuzzleAgent2-zh-CN-v0.1.0-rc5.zip)
+## [⬇️ 第二作 · Puzzle Agent 2 汉化包（v0.1.0 正式版 · ZIP）](https://github.com/Zhou-ten/puzzle-agent-zh-cn/raw/refs/heads/main/dist/PuzzleAgent2-zh-CN-v0.1.0.zip)
 
 ### 安装方法（Windows Steam 版）
 

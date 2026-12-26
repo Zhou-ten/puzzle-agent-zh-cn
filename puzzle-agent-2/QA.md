@@ -1,6 +1,8 @@
-# Puzzle Agent 2 简体中文补丁 RC5 验证记录
+# Puzzle Agent 2 简体中文补丁 v0.1.0 验证记录
 
 适用版本为 Windows Steam 版 Puzzle Agent 2，Build 25500。补丁只在 Grickle102.exe 下启用中文绘制。解压和卸载方法见 [安装说明](handbook/README.txt)。
+
+正式版 v0.1.0 沿用 RC5 的完整安装包，两份 ZIP 的 SHA-256 相同。包内说明保留了原有的 RC5 测试版标记。已安装 RC5 的玩家无需更新。
 
 ## RC5 后期剧情与题卡
 
